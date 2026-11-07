@@ -297,6 +297,44 @@ class RunStore:
     def delete(self, run_id: str) -> None:
         shutil.rmtree(self.run_dir(run_id), ignore_errors=True)
 
+    #: A run is "pinned" when the operator sets ``pinned: true`` in its state.json; retention
+    #: never touches a pinned run, a run still in flight, or (with ``keep_best``) the best run
+    #: of every suite -- those are the ones the leaderboard and the task prerequisites need.
+    def prune_old_runs(self, max_runs: int = 200, keep_best: bool = True) -> list[str]:
+        """Delete the oldest unpinned, non-best runs until ``max_runs`` remain.
+
+        Deleting a run directory takes its benchmark reports and rollout artifacts with it,
+        so the disk cost of a long campaign is bounded by this one policy. Returns the ids
+        removed, oldest first."""
+        if max_runs < 0:
+            raise ValueError("max_runs must be >= 0")
+        with self._lock:
+            rows = self.list_runs(sort="created", limit=10**9)
+            if len(rows) <= max_runs:
+                return []
+            keep: set[str] = set()
+            for row in rows:
+                run_id = row["run_id"]
+                # in-flight runs are never candidates: their job threads still hold the directory
+                if row["status"] in ("queued", "training", "benchmarking"):
+                    keep.add(run_id)
+                try:
+                    if self.state(run_id).get("pinned"):
+                        keep.add(run_id)
+                except KeyError:
+                    keep.add(run_id)  # unreadable state: leave it for a human
+            if keep_best:
+                for suite in {row["suite"] for row in rows}:
+                    best = self.best(suite)
+                    if best:
+                        keep.add(best["run_id"])
+            # rows are newest-first; drop the oldest candidates first
+            candidates = [row["run_id"] for row in reversed(rows) if row["run_id"] not in keep]
+            victims = candidates[: len(rows) - max_runs]
+            for run_id in victims:
+                self.delete(run_id)
+            return victims
+
     def mark_orphans_failed(self) -> list[str]:
         """On service restart, anything still 'training'/'benchmarking' is dead."""
         orphaned = []

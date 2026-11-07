@@ -115,3 +115,22 @@ def test_composer_evaluate_move(temp_composer):
     assert "smoothness" in metrics
     assert "total_duration_ms" in metrics
     assert metrics["frame_count"] == len(composed["frames"])
+
+
+# ── TCK-1006: a fresh checkout's storage directories are created on init ──
+
+def test_composer_creates_missing_storage_directories(tmp_path):
+    storage = tmp_path / "fresh" / "storage"
+    assert not storage.exists()
+    MovesetComposer(storage_dir=storage)
+    assert (storage / "movesets").is_dir()
+    assert (storage / "primitives").is_dir()
+
+
+def test_session_recorder_creates_missing_storage_directory(tmp_path):
+    from app.training_sessions import SessionRecorder
+
+    store_dir = tmp_path / "fresh" / "training_sessions"
+    assert not store_dir.exists()
+    SessionRecorder(store_dir)
+    assert store_dir.is_dir()

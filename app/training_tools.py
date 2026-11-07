@@ -153,9 +153,28 @@ class TrainingTools:
         self.last_run_id: str | None = None
         self.last_progress: dict[str, Any] | None = None
 
+    @property
+    def trainer_enabled(self) -> bool:
+        """True when a trainer URL is configured; the UI and tool errors report the same flag."""
+        return bool(getattr(self.client, "configured", False))
+
+    @property
+    def trainer_disabled_reason(self) -> str | None:
+        if self.trainer_enabled:
+            return None
+        status = getattr(self.settings, "trainer_status", None)
+        if isinstance(status, dict) and status.get("reason"):
+            return str(status["reason"])
+        return "BITTLE_TRAINER_URL is not set; training tools are disabled"
+
     async def execute(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if not self.client.configured:
-            return _err("trainer_not_configured", "Set BITTLE_TRAINER_URL to the trainer service (GPU box :8009)")
+            return {
+                **_err("trainer_not_configured",
+                       self.trainer_disabled_reason or "Set BITTLE_TRAINER_URL to the trainer service (GPU box :8009)"),
+                "trainer_enabled": False,
+                "trainer_disabled_reason": self.trainer_disabled_reason,
+            }
         try:
             handler = getattr(self, "_" + name.removeprefix("bittle_"))
             return await handler(args)

@@ -160,7 +160,7 @@ class SearchUnavailable(Exception):
 
 
 async def shared_web_search(query: str, limit: int = 6, *, base_url: str,
-                            timeout: float = 30.0) -> list[dict[str, str]]:
+                            timeout: float = 30.0, api_key: str | None = None) -> list[dict[str, str]]:
     """Web results from lazy-agent-service's POST /execute/web_search.
 
     That is Exa's keyless API behind one cache and one rate limit for every
@@ -174,7 +174,8 @@ async def shared_web_search(query: str, limit: int = 6, *, base_url: str,
     url = f"{base_url.rstrip('/')}/execute/web_search"
     # lazy-agent-service /execute requires EXECUTE_API_KEY once set server-side
     # (W3 of the harness audit); harmless while the server key is unset.
-    key = os.getenv("EXECUTE_API_KEY", "").strip()
+    # `api_key` lets the caller pass the value it already resolved from settings.
+    key = (api_key if api_key is not None else os.getenv("EXECUTE_API_KEY", "")).strip()
     headers = {"x-api-key": key} if key else None
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(url, json={"query": query, "limit": limit}, headers=headers)
@@ -290,7 +291,8 @@ class ResearchTools:
         limit = int(min(max(args.get("limit", 6) or 6, 1), 10))
         try:
             results = await shared_web_search(str(args["query"]), limit,
-                                              base_url=self.settings.search_service_url)
+                                              base_url=self.settings.search_service_url,
+                                              api_key=self.settings.execute_api_key)
         except SearchUnavailable as exc:
             return {"ok": False, "error": "search_unavailable", "detail": str(exc)[:300]}
         return {"ok": True, "query": args["query"], "results": results, "count": len(results)}

@@ -65,6 +65,10 @@ class HardwareProfile:
     installed_joints: tuple[int, ...]
     calibration_offsets: dict[int, int]
     envelopes: dict[int, JointEnvelope]
+    #: Optional per-profile servo duty cycle. None => fall back to the global
+    #: BITTLE_RATE_PER_SEC / BITTLE_RATE_BURST settings.
+    rate_per_sec: float | None = None
+    rate_burst: int | None = None
 
     def is_installed(self, joint_index: int) -> bool:
         return joint_index in self.installed_joints
@@ -84,6 +88,12 @@ class HardwareProfile:
             "calibration_offsets": {str(k): v for k, v in sorted(self.calibration_offsets.items())},
             "envelopes": {str(k): v.to_dict() for k, v in sorted(self.envelopes.items())},
         }
+        # Only profiles that actually pin a duty cycle hash it, so the checked-in
+        # profiles keep the hashes their manifests were signed against.
+        if self.rate_per_sec is not None:
+            canonical["rate_per_sec"] = self.rate_per_sec
+        if self.rate_burst is not None:
+            canonical["rate_burst"] = self.rate_burst
         encoded = json.dumps(canonical, sort_keys=True).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
@@ -97,6 +107,8 @@ class HardwareProfile:
             int(k): int(v)
             for k, v in data.get("calibration_offsets", {}).items()
         }
+        rate_per_sec = data.get("rate_per_sec")
+        rate_burst = data.get("rate_burst")
         return cls(
             profile_id=str(data["profile_id"]),
             robot_model=str(data.get("robot_model", "BITTLE")),
@@ -109,6 +121,8 @@ class HardwareProfile:
             installed_joints=tuple(sorted(int(i) for i in data.get("installed_joints", []))),
             calibration_offsets=calib,
             envelopes=envelopes,
+            rate_per_sec=float(rate_per_sec) if rate_per_sec is not None else None,
+            rate_burst=int(rate_burst) if rate_burst is not None else None,
         )
 
 

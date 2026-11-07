@@ -32,11 +32,15 @@ REPO = Path(__file__).resolve().parent.parent
 RUNS_DIR = Path(os.getenv("TRAINER_RUNS_DIR", str(REPO / "runs")))
 FAKE = os.getenv("TRAINER_FAKE_JOBS", "") in ("1", "true", "yes")
 MAX_WAIT_S = 300.0
+#: Retention: keep at most this many run directories (plus pinned runs, in-flight runs and the
+#: best run of every suite). Deleting a run removes its benchmark rollouts with it.
+MAX_RUNS = int(os.getenv("TRAINER_MAX_RUNS", "200"))
 
 store = RunStore(RUNS_DIR)
 jobs = JobManager(store, repo_root=REPO, fake=FAKE, cpu_cores=os.getenv("TRAINER_CPU_CORES", "0-7"),
                   bench_workers=int(os.getenv("TRAINER_BENCH_WORKERS", "2")))
 orphans = store.mark_orphans_failed()
+pruned = store.prune_old_runs(MAX_RUNS)
 
 app = FastAPI(title="bittle-trainer", version=__version__,
               description="RL locomotion training service for the Petoi Bittle X (MuJoCo Warp + Brax PPO).")
@@ -151,7 +155,8 @@ def health() -> dict[str, Any]:
 
     info = {"ok": True, "version": __version__, "fake_jobs": FAKE, "runs_dir": str(RUNS_DIR),
             "mujoco": mujoco.__version__, "gpu": _gpu_info(), "jobs": jobs.active(),
-            "orphans_failed_on_boot": orphans, "python": sys.version.split()[0],
+            "orphans_failed_on_boot": orphans, "pruned_on_boot": pruned,
+            "retention": {"max_runs": MAX_RUNS}, "python": sys.version.split()[0],
             "suites": list_suites(), "tasks_hint": "call GET /tasks for the task catalogue"}
     try:
         import mujoco_warp  # noqa: F401

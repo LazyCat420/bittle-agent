@@ -62,10 +62,23 @@ class Settings:
     #: lazy-agent-service, whose POST /execute/web_search answers bittle_web_search.
     search_service_url: str = os.getenv(
         "BITTLE_SEARCH_SERVICE_URL", os.getenv("LAZY_AGENT_SERVICE_URL", "http://10.0.0.16:5591"))
+    #: lazy-agent-service /execute requires this key once set server-side; empty means
+    #: the shared service is open on the LAN and no x-api-key header is sent.
+    execute_api_key: str = os.getenv("EXECUTE_API_KEY", "")
 
     @property
     def requires_confirm_token(self) -> bool:
         return bool(self.confirm_token)
+
+    @property
+    def trainer_status(self) -> dict:
+        """Why training tools are (in)active, in the shape the UI and tool errors report."""
+        enabled = bool(self.trainer_url.strip())
+        return {
+            "enabled": enabled,
+            "url": self.trainer_url,
+            "reason": None if enabled else "BITTLE_TRAINER_URL is not set; training tools are disabled",
+        }
 
 
 settings = Settings()

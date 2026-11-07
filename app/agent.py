@@ -805,6 +805,7 @@ Execute user movement goals immediately on Turn 1.""" + (RESEARCH_HINT if self.s
                 # 2. Execution of validated steps
                 executed_steps = []
                 moveset_frames = []
+                adjustments: list[dict[str, Any]] = []
                 total_duration = 0
 
                 for step in steps:
@@ -832,6 +833,7 @@ Execute user movement goals immediately on Turn 1.""" + (RESEARCH_HINT if self.s
                         )
                         applied_map = {int(i): a for i, a in val.pairs}
                         executed_steps.append({"type": "move", "angles": applied_map, "ok": res.ok})
+                        adjustments.extend(a.__dict__ for a in val.adjustments)
                         moveset_frames.append({
                             "angles": applied_map,
                             "delay_ms": delay,
@@ -853,6 +855,8 @@ Execute user movement goals immediately on Turn 1.""" + (RESEARCH_HINT if self.s
                     "name": seq_name,
                     "executed_steps": executed_steps,
                     "moveset": moveset,
+                    "adjustments": adjustments,
+                    "clamped": bool(adjustments),
                 }
 
             if name == "bittle_express":
@@ -933,7 +937,7 @@ Execute user movement goals immediately on Turn 1.""" + (RESEARCH_HINT if self.s
                 m_hash = args["manifest_hash"]
                 manifest = self.lifecycle.get_manifest(m_hash)
                 # Simulate trajectory on SimBackend
-                res, _ = await self.controller.run_approved_skill(m_hash, target="sim")
+                res, _, adjustments = await self.controller.run_approved_skill(m_hash, target="sim")
                 evidence = {"status": "success", "frames_simulated": len(manifest.ir.frames)}
                 self.lifecycle.record_simulation(m_hash, evidence)
                 return {
@@ -941,11 +945,13 @@ Execute user movement goals immediately on Turn 1.""" + (RESEARCH_HINT if self.s
                     "manifest_hash": m_hash,
                     "status": "simulated",
                     "frames": len(manifest.ir.frames),
+                    "adjustments": [a.__dict__ for a in adjustments],
+                    "clamped": bool(adjustments),
                 }
 
             if name == "bittle_run_approved_skill":
                 m_hash = args["manifest_hash"]
-                res, manifest = await self.controller.run_approved_skill(
+                res, manifest, adjustments = await self.controller.run_approved_skill(
                     m_hash, target=target, confirm=confirm
                 )
                 return {
@@ -953,6 +959,8 @@ Execute user movement goals immediately on Turn 1.""" + (RESEARCH_HINT if self.s
                     "manifest_hash": m_hash,
                     "skill_name": manifest.ir.name,
                     "sent": res.sent,
+                    "adjustments": [a.__dict__ for a in adjustments],
+                    "clamped": bool(adjustments),
                 }
 
             if name == "bittle_estop":

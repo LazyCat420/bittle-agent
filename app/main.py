@@ -148,7 +148,12 @@ async def health():
 
 @app.get("/api/status")
 async def status(target: str = Query("sim")):
-    return await controller.status(target)
+    payload = await controller.status(target)
+    trainer = settings.trainer_status
+    payload["trainer_enabled"] = trainer["enabled"]
+    payload["trainer_disabled_reason"] = trainer["reason"]
+    payload["trainer"] = trainer
+    return payload
 
 
 @app.get("/api/joints")
@@ -219,6 +224,11 @@ async def skill(req: SkillRequest):
         "sent": result.sent,
         "response": result.response,
         "detail": result.detail,
+        # A skill is an opaque firmware token (`ksit`); no joint angles pass through
+        # the validator, so there is nothing to clamp. The field is always present so
+        # callers can read it without branching on the command type.
+        "adjustments": [],
+        "clamped": False,
         "meta": result.meta,
     }
 
@@ -349,13 +359,17 @@ async def promote_skill(req: PromoteSkillRequest):
 
 @app.post("/api/skills/run-approved")
 async def run_approved_skill(req: RunApprovedSkillRequest):
-    result, manifest = await controller.run_approved_skill(req.manifest_hash, target=req.target, confirm=req.confirm)
+    result, manifest, adjustments = await controller.run_approved_skill(
+        req.manifest_hash, target=req.target, confirm=req.confirm
+    )
     return {
         "ok": result.ok,
         "sent": result.sent,
         "response": result.response,
         "manifest_hash": req.manifest_hash,
         "skill_name": manifest.ir.name,
+        "adjustments": [a.__dict__ for a in adjustments],
+        "clamped": bool(adjustments),
     }
 
 
@@ -699,12 +713,17 @@ class AgentStepRequest(BaseModel):
 @app.get("/api/agent/config")
 async def agent_config():
     resolved_base, resolved_model = await agent_harness.resolve_endpoint_and_model()
+    trainer = settings.trainer_status
     return {
         "api_base": resolved_base,
         "model": resolved_model,
         "configured_base": settings.llm_api_base,
         "configured_model": settings.llm_model,
         "timeout": settings.llm_timeout,
+        # Training tools are hidden from the UI when no trainer is configured; say why.
+        "trainer_enabled": trainer["enabled"],
+        "trainer_disabled_reason": trainer["reason"],
+        "trainer": trainer,
     }
 
 
@@ -748,7 +767,14 @@ async def agent_chat(req: AgentChatRequest):
 @app.get("/api/training/health")
 async def training_health():
     if not agent_harness.trainer.configured:
-        return {"ok": False, "error": "trainer_not_configured"}
+        trainer = settings.trainer_status
+        return {
+            "ok": False,
+            "error": "trainer_not_configured",
+            "detail": trainer["reason"],
+            "trainer_enabled": False,
+            "trainer_disabled_reason": trainer["reason"],
+        }
     try:
         return {"ok": True, "trainer_url": settings.trainer_url, "health": await agent_harness.trainer.health()}
     except TrainerUnavailable as exc:
@@ -870,6 +896,9 @@ async def training_baseline_rollout(name: str, seed: int = 0):
 DOCS_DIR = Path(__file__).resolve().parent.parent / "documentation"
 
 
+DOCS_BUILD_COMMAND = "python3 documentation/build_docs.py"
+
+
 @app.get("/documentation", include_in_schema=False)
 async def documentation_redirect():
     # Trailing slash so the page's relative media links resolve under /documentation/.
@@ -886,7 +915,18 @@ async def documentation_page():
     """
     index = DOCS_DIR / "index.html"
     if not index.is_file():
-        raise HTTPException(status_code=503, detail="documentation/index.html is not built: run python3 documentation/build_docs.py")
+        # The panel has to say HOW to fix it, not just that it is missing: the
+        # command is the whole remedy and it is identical in every checkout.
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": "documentation_not_built",
+                "detail": f"documentation/index.html is not built: run {DOCS_BUILD_COMMAND}",
+                "build_command": DOCS_BUILD_COMMAND,
+                "panel": f"<p>documentation/index.html is not built.</p>"
+                         f"<pre><code>{DOCS_BUILD_COMMAND}</code></pre>",
+            },
+        )
     return FileResponse(index, media_type="text/html")
 
 

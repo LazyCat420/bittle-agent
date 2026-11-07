@@ -245,3 +245,59 @@ def test_summary_carries_the_attempt_note_and_finish_time(store):
     assert store.summary(rid)["finished"] is None          # not finished yet: the dashboard shows it in flight
     store.update_state(rid, status="done")
     assert store.summary(rid)["finished"]
+
+
+def test_prune_old_runs_keeps_best_and_pinned_and_drops_the_oldest(store):
+    """Retention (TCK-1009): over max_runs, the oldest unpinned non-best runs go first,
+    and deleting a run takes its benchmark rollouts with it."""
+    ids = []
+    for i in range(6):
+        rid = store.create({"ppo": {"num_timesteps": 10}}, name=f"r{i}")
+        # explicit, distinct creation stamps so "oldest" is unambiguous
+        store.update_state(rid, status="done", created=f"2026-01-01T00:00:0{i}.000+00:00")
+        store.write_benchmark(rid, "flat_v1", "1.0.0", {"score": float(i), "gates_passed": 1, "gates_total": 1,
+                                                        "suite_version": "1.0.0", "metrics": {}})
+        rollout = store.rollout_path(rid, "flat_v1", "1.0.0", 0)
+        rollout.parent.mkdir(parents=True, exist_ok=True)
+        rollout.write_text('{"schema": "bittle.rollout.v1", "frames": []}')
+        ids.append(rid)
+
+    store.update_state(ids[0], pinned=True)  # pinned: never a candidate
+    deleted = store.prune_old_runs(max_runs=3, keep_best=True)
+
+    remaining = [r["run_id"] for r in store.list_runs(limit=1000)]
+    best = store.best("flat_v1")["run_id"]
+    assert best == ids[5]
+    assert ids[0] in remaining          # pinned
+    assert best in remaining            # best of the suite
+    assert ids[4] in remaining          # newest non-kept candidate fills the last slot
+    assert deleted == [ids[1], ids[2], ids[3]]  # oldest first
+    assert len(remaining) == 3
+    assert not store.run_dir(ids[1]).exists()
+    assert not store.rollout_path(ids[1], "flat_v1", "1.0.0", 0).exists()
+    # pruning again is a no-op: the store is at or under the cap
+    assert store.prune_old_runs(max_runs=3, keep_best=True) == []
+
+
+def test_prune_never_deletes_an_in_flight_run(store):
+    live = store.create({}, name="live")
+    store.update_state(live, status="training")
+    done = store.create({}, name="done")
+    store.update_state(done, status="done")
+    deleted = store.prune_old_runs(max_runs=0)
+    assert live not in deleted and store.exists(live)
+    assert deleted == [done]
+    assert not store.exists(done)
+
+
+def test_prune_with_keep_best_false_drops_the_best_run_too(store):
+    ids = []
+    for i in range(3):
+        rid = store.create({}, name=f"r{i}")
+        store.update_state(rid, status="done", created=f"2026-01-02T00:00:0{i}.000+00:00")
+        store.write_benchmark(rid, "flat_v1", "1.0.0", {"score": float(i), "gates_passed": 1, "gates_total": 1,
+                                                        "suite_version": "1.0.0", "metrics": {}})
+        ids.append(rid)
+    deleted = store.prune_old_runs(max_runs=1, keep_best=False)
+    assert deleted == [ids[0], ids[1]]
+    assert store.list_runs(limit=10)[0]["run_id"] == ids[2]

@@ -15,3 +15,18 @@ def test_documentation_is_served_with_media():
         gif = next((DOCS_DIR / "media" / "rl-training").glob("*.gif"))
         m = c.get(f"/documentation/media/rl-training/{gif.name}")
         assert m.status_code == 200 and m.headers["content-type"].startswith("image/gif")
+
+
+def test_missing_index_reports_the_exact_build_command(tmp_path, monkeypatch):
+    """503 must say HOW to build the page, not just that it is missing (TCK-1012)."""
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod, "DOCS_DIR", tmp_path)
+    with TestClient(main_mod.app) as c:
+        r = c.get("/documentation/")
+        assert r.status_code == 503
+        body = r.json()
+        assert body["build_command"] == "python3 documentation/build_docs.py"
+        assert body["detail"] == ("documentation/index.html is not built: "
+                                  "run python3 documentation/build_docs.py")
+        assert "python3 documentation/build_docs.py" in body["panel"]

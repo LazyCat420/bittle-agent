@@ -13,7 +13,7 @@ from app.config import Settings
 from app.controller import Controller
 from app.main import app
 from app.research_tools import RESEARCH_TOOL_NAMES, check_url, html_to_text
-from app.trainer_client import TrainerError, TrainerUnavailable
+from app.trainer_client import TrainerClient, TrainerError, TrainerUnavailable
 from app.training_tools import TRAINING_TOOL_NAMES, TrainingTools
 
 
@@ -463,3 +463,31 @@ def test_training_dashboard_proxies(monkeypatch):
     main_mod.agent_harness.trainer = Down()
     with TestClient(app) as c:
         assert c.get("/api/training/tasks").status_code == 503
+
+
+# ── TCK-1004: the disabled trainer says why ────────────────────────────────
+
+def test_trainer_disabled_reason_is_exposed_to_callers():
+    cfg = Settings(trainer_url="")
+    assert cfg.trainer_status == {
+        "enabled": False,
+        "url": "",
+        "reason": "BITTLE_TRAINER_URL is not set; training tools are disabled",
+    }
+    tools = TrainingTools(TrainerClient(""), cfg)
+    assert tools.trainer_enabled is False
+    assert tools.trainer_disabled_reason == cfg.trainer_status["reason"]
+
+    res = run(tools.execute("bittle_trainer_health", {}))
+    assert res["ok"] is False and res["error"] == "trainer_not_configured"
+    assert res["trainer_enabled"] is False
+    assert res["trainer_disabled_reason"] == cfg.trainer_status["reason"]
+    assert "BITTLE_TRAINER_URL" in res["detail"]
+
+
+def test_trainer_enabled_when_a_url_is_configured():
+    cfg = Settings(trainer_url="http://fake:8009")
+    assert cfg.trainer_status["enabled"] is True
+    assert cfg.trainer_status["reason"] is None
+    tools = TrainingTools(FakeTrainer(), cfg)
+    assert tools.trainer_enabled is True and tools.trainer_disabled_reason is None

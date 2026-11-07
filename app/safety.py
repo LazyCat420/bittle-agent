@@ -56,6 +56,8 @@ class Adjustment:
     requested: int
     applied: int
     reason: str
+    #: Which sequence frame produced it; None for a single joint move.
+    frame: int | None = None
 
 
 @dataclass
@@ -95,6 +97,16 @@ class RateLimiter:
             now = time.monotonic()
             return min(self.burst, self._tokens + (now - self._updated) * self.rate)
 
+    def reconfigure(self, rate_per_sec: float, burst: int) -> None:
+        """Swap the bucket's rate for a new profile without losing the refill accrued so far."""
+        with self._lock:
+            now = time.monotonic()
+            accrued = self._tokens + (now - self._updated) * self.rate
+            self.rate = rate_per_sec
+            self.burst = burst
+            self._tokens = min(float(burst), accrued)
+            self._updated = now
+
 
 class SafetyValidator:
     """Clamp, whitelist, rate-limit, and E-stop gate for all robot commands."""
@@ -107,14 +119,28 @@ class SafetyValidator:
         allow_locomotion: bool = True,
         profile: HardwareProfile | None = None,
     ):
-        self._limiter = RateLimiter(rate_per_sec, burst)
+        self._default_rate = rate_per_sec
+        self._default_burst = burst
+        self.profile = profile or joints.get_active_profile()
+        # A profile that ships its own duty cycle overrides the global default.
+        self._limiter = RateLimiter(
+            self.profile.rate_per_sec if self.profile.rate_per_sec is not None else rate_per_sec,
+            self.profile.rate_burst if self.profile.rate_burst is not None else burst,
+        )
         self._estop = False
         self._estop_reason: str | None = None
         self._estop_at: float | None = None
         self._controlled_stop = False
         self._allow_locomotion = allow_locomotion
-        self.profile = profile or joints.get_active_profile()
         self._lock = threading.Lock()
+
+    def set_profile(self, profile: HardwareProfile) -> HardwareProfile:
+        """Switch profiles; a profile with custom rate limits retunes the shared bucket."""
+        self.profile = profile
+        rate = profile.rate_per_sec if profile.rate_per_sec is not None else self._default_rate
+        burst = profile.rate_burst if profile.rate_burst is not None else self._default_burst
+        self._limiter.reconfigure(rate, burst)
+        return profile
 
     # ── E-stop & Controlled Stop ──────────────────────────────────────────
 

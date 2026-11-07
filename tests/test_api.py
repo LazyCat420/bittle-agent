@@ -275,3 +275,67 @@ def test_api_compose_and_library_flow(client):
     assert r_del.status_code == 200
     assert r_del.json()["deleted"] is True
 
+
+
+# ── TCK-1004: training tools explain why they are inactive ────────────────
+
+def test_status_and_agent_config_report_the_trainer_reason(client):
+    from app.config import settings
+
+    enabled = bool(settings.trainer_url.strip())
+    status = client.get("/api/status").json()
+    assert status["trainer_enabled"] is enabled
+    assert status["trainer"] == settings.trainer_status
+    if not enabled:
+        assert status["trainer_disabled_reason"] == (
+            "BITTLE_TRAINER_URL is not set; training tools are disabled")
+
+    cfg = client.get("/api/agent/config").json()
+    assert cfg["trainer_enabled"] is enabled
+    assert cfg["trainer_disabled_reason"] == settings.trainer_status["reason"]
+
+    health = client.get("/api/training/health").json()
+    if not enabled:
+        assert health["ok"] is False
+        assert health["trainer_disabled_reason"] == settings.trainer_status["reason"]
+        assert "BITTLE_TRAINER_URL" in health["detail"]
+
+
+# ── TCK-1005: adjustments are reported on the skill and sequence paths ────
+
+def test_skill_response_always_carries_the_adjustments_field(client):
+    body = client.post("/api/skill", json={"skill": "sit"}).json()
+    assert body["ok"] is True
+    assert body["adjustments"] == [] and body["clamped"] is False
+
+
+def test_sequence_reports_adjustments_across_frames(client):
+    r = client.post("/api/sequence", json={
+        "name": "clamped_sequence",
+        "steps": [
+            {"type": "move", "angles": {"12": 200}, "delay_ms": 10},
+            {"type": "pause", "delay_ms": 10},
+            {"type": "move", "angles": {"12": 199}, "delay_ms": 10},
+        ],
+    })
+    body = r.json()
+    assert body["ok"] is True
+    assert body["clamped"] is True
+    assert [a["applied"] for a in body["adjustments"]] == [127, 127]
+    assert {a["reason"] for a in body["adjustments"]} == {"wire_range"}
+    # applied angles in the moveset are the clamped ones, never the requested ones
+    assert body["moveset"]["frames"][0]["angles"]["12"] == 127
+
+
+def test_run_approved_skill_always_carries_the_adjustments_field(client):
+    draft_req = {"skill": {"name": "api_adjustments_probe", "frames": [
+        {"angles_deg": {"0": 10}, "speed_deg_per_step": 4, "delay_ms": 0},
+        {"angles_deg": {"0": 0}, "speed_deg_per_step": 4, "delay_ms": 0},
+    ]}}
+    ir = client.post("/api/skills/draft", json=draft_req).json()["skill_ir"]
+    m_hash = client.post("/api/skills/validate", json=ir).json()["manifest_hash"]
+    body = client.post("/api/skills/run-approved", json={"manifest_hash": m_hash}).json()
+    assert body["ok"] is True
+    # Validated frames already sit inside the agent envelope, so nothing needs clamping --
+    # but the field must be present and empty rather than missing.
+    assert body["adjustments"] == [] and body["clamped"] is False

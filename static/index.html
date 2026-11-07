@@ -1775,7 +1775,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         status.textContent = 'checking trainer…';
         try {
           const h = await fetch('/api/training/health').then(r => r.json());
-          status.textContent = h.ok ? `trainer ok · ${h.health?.physics_impl || ''} · ${h.health?.gpu?.name || ''}` : `trainer: ${h.error}`;
+          status.textContent = h.ok ? `trainer ok · ${h.health?.physics_impl || ''} · ${h.health?.gpu?.name || ''}` : `trainer: ${h.trainer_disabled_reason || h.detail || h.error}`;
         } catch (e) { status.textContent = 'trainer unreachable'; }
       } else if (status) {
         status.textContent = '';

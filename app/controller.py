@@ -17,7 +17,7 @@ from .backends.sim import SimBackend
 from .config import Settings
 from .motion import get_lifecycle
 from .profiles import HardwareProfile, get_registry
-from .safety import SafetyError, SafetyValidator, ValidatedMove
+from .safety import Adjustment, SafetyError, SafetyValidator, ValidatedMove
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class Controller:
     def set_profile(self, profile_or_id: HardwareProfile | str) -> HardwareProfile:
         prof = joints.set_active_profile(profile_or_id)
         self.profile = prof
-        self.safety.profile = prof
+        self.safety.set_profile(prof)
         return prof
 
     # ── Target resolution ─────────────────────────────────────────────────
@@ -130,7 +130,7 @@ class Controller:
         *,
         target: str = "sim",
         confirm: str | None = None,
-    ) -> tuple[CommandResult, Any]:
+    ) -> tuple[CommandResult, Any, list[Adjustment]]:
         lifecycle = get_lifecycle()
         manifest = lifecycle.get_manifest(manifest_hash)
 
@@ -142,16 +142,21 @@ class Controller:
 
         backend = self._resolve(target, confirm)
 
-        # Execute frame by frame in backend
+        # Execute frame by frame in backend. Clamps are collected, not dropped: a frame
+        # that had to be pulled inside the wire range must be visible to the caller.
+        adjustments: list[Adjustment] = []
         last_res = CommandResult(ok=True, sent=f"skill:{manifest.ir.name}", response="ok")
-        for frame in manifest.ir.frames:
+        for frame_index, frame in enumerate(manifest.ir.frames):
             # Send simultaneous move for the frame
             validated = self.safety.validate_move(frame.angles_deg, simultaneous=True)
+            for adj in validated.adjustments:
+                adj.frame = frame_index
+                adjustments.append(adj)
             last_res = await backend.move_joints(validated.pairs, simultaneous=True)
             if frame.delay_ms > 0:
                 await asyncio.sleep(frame.delay_ms / 1000.0)
 
-        return last_res, manifest
+        return last_res, manifest, adjustments
 
     async def estop(self, reason: str = "manual") -> dict:
         """Trip the E-stop and rest every reachable backend immediately (torque release)."""
