@@ -1,2 +1,2 @@
-Bittle Agent — Working Documentation
-The living record of the Petoi Bittle X control plane and its RL walking trainer: what was built, every training run, what is verified, what is still open.
+Bittle Agent — Technical Design Document
+Safety-gated LLM control plane and RL walking trainer for the Petoi Bittle X: execution graph, state-flow, ticket ledger, and 13 canonical specs.

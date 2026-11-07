@@ -1,0 +1,187 @@
+{
+  "title": "Bittle Agent Control-Plane & Training Execution Graph",
+  "updated": "2026-11-06",
+  "nodes": [
+    {
+      "id": "api_boot",
+      "label": "API Boot — FastAPI App, Settings & Static Mounts",
+      "stage": 0,
+      "repo": "bittle-agent",
+      "entry": "app/main.py:app",
+      "covers": [
+        "bittle-agent:app/main.py",
+        "bittle-agent:app/config.py",
+        "bittle-agent:app/joints.py",
+        "bittle-agent:app/profiles.py",
+        "bittle-agent:app/protocol.py"
+      ],
+      "areas": ["api", "infra"],
+      "timeout_s": null,
+      "skip_or_fallback": "Sim is always connected; the serial backend is not constructed unless BITTLE_ALLOW_REAL_HARDWARE is true. A missing documentation/index.html returns 503 with the build command instead of an empty page.",
+      "inputs": ["hardware_profiles", "agent_rules"],
+      "outputs": ["controller_state"]
+    },
+    {
+      "id": "safety_gate",
+      "label": "Safety Gate — E-Stop, Rate Limit, Limit Clamp & Skill Whitelist",
+      "stage": 1,
+      "repo": "bittle-agent",
+      "entry": "app/safety.py:SafetyValidator",
+      "covers": [
+        "bittle-agent:app/safety.py",
+        "bittle-agent:app/skills.py",
+        "bittle-agent:app/joints.py",
+        "bittle-agent:SAFETY.md"
+      ],
+      "areas": ["safety"],
+      "timeout_s": null,
+      "skip_or_fallback": "The E-stop and controlled stop are checked before the rate limiter; NaN is rejected before clamping. Angles clamp to firmware_limit ∩ wire_range and encode_binary raises rather than wrapping a signed char.",
+      "inputs": ["controller_state", "hardware_profiles"],
+      "outputs": ["validated_moves", "controller_state"]
+    },
+    {
+      "id": "sim_backend",
+      "label": "Sim Backend — Default Transport & Joint-State Feedback",
+      "stage": 2,
+      "repo": "bittle-agent",
+      "entry": "app/backends/sim.py:SimBackend",
+      "covers": [
+        "bittle-agent:app/backends/sim.py",
+        "bittle-agent:app/backends/base.py",
+        "bittle-agent:app/backends/serial_backend.py",
+        "bittle-agent:app/controller.py"
+      ],
+      "areas": ["runtime", "safety"],
+      "timeout_s": null,
+      "skip_or_fallback": "target=real fails with 403 when hardware is disabled, the confirm token is missing, or the serial device is not connected. Serial writes take one lock because OpenCat has no command IDs.",
+      "inputs": ["validated_moves"],
+      "outputs": ["joint_state"]
+    },
+    {
+      "id": "llm_agent",
+      "label": "GLM Agent Harness — Tool Loop, Training Tools & Web Research",
+      "stage": 2,
+      "repo": "bittle-agent",
+      "entry": "app/agent.py:GLMAgentHarness",
+      "covers": [
+        "bittle-agent:app/agent.py",
+        "bittle-agent:app/training_tools.py",
+        "bittle-agent:app/training_sessions.py",
+        "bittle-agent:app/research_tools.py",
+        "bittle-agent:app/trainer_client.py",
+        "bittle-agent:mcp/bittle.json"
+      ],
+      "areas": ["agent", "training"],
+      "timeout_s": null,
+      "skip_or_fallback": "Training tools are absent, not broken, when BITTLE_TRAINER_URL is empty. A long training prompt uses the 600 s training timeout instead of the 120 s default.",
+      "inputs": ["agent_rules", "joint_state", "validated_moves"],
+      "outputs": ["training_runs"]
+    },
+    {
+      "id": "motion_lifecycle",
+      "label": "Motion Lifecycle — Skill IR, Compiler, Composer & Obstacles",
+      "stage": 3,
+      "repo": "bittle-agent",
+      "entry": "app/motion/lifecycle.py:SkillLifecycleManager",
+      "covers": [
+        "bittle-agent:app/motion/lifecycle.py",
+        "bittle-agent:app/motion/compiler.py",
+        "bittle-agent:app/motion/validator.py",
+        "bittle-agent:app/motion/composer.py",
+        "bittle-agent:app/motion/obstacles.py"
+      ],
+      "areas": ["motion"],
+      "timeout_s": null,
+      "skip_or_fallback": "Only a promoted manifest runs; approval is hash-bound, so an edited manifest cannot inherit an approval. Composed moves still pass through the safety gate.",
+      "inputs": ["hardware_profiles", "controller_state"],
+      "outputs": ["movesets"]
+    },
+    {
+      "id": "trainer_service",
+      "label": "Trainer Service — Run Store, PPO, Gate Suites & Benchmarks",
+      "stage": 4,
+      "repo": "bittle-agent",
+      "entry": "trainer/service.py:health",
+      "covers": [
+        "bittle-agent:trainer/service.py",
+        "bittle-agent:trainer/store/runs.py",
+        "bittle-agent:trainer/eval/gates.py",
+        "bittle-agent:trainer/train/run.py",
+        "bittle-agent:trainer/config.py"
+      ],
+      "areas": ["training", "oracles"],
+      "timeout_s": null,
+      "skip_or_fallback": "Scores are comparable only within a named gate suite. The fly-brain A/B is blocked because its Stage 2 metric saturates and cannot separate the arms.",
+      "inputs": ["agent_rules", "training_runs"],
+      "outputs": ["training_runs"]
+    },
+    {
+      "id": "docs_build",
+      "label": "Docs Build — Chapters, Graphs & Ledger to index.html",
+      "stage": 5,
+      "repo": "bittle-agent",
+      "entry": "documentation/build_docs.py:build",
+      "covers": [
+        "bittle-agent:documentation/build_docs.py",
+        "bittle-agent:documentation/serve.py",
+        "bittle-agent:documentation/meta.txt",
+        "bittle-agent:documentation/chapters/00-start-here.md"
+      ],
+      "areas": ["docs"],
+      "timeout_s": null,
+      "skip_or_fallback": "--check fails when index.html does not match chapters; the app's /documentation route returns 503 until the page is built.",
+      "inputs": ["training_runs", "movesets"],
+      "outputs": ["docs_index"]
+    }
+  ],
+  "edges": [
+    {
+      "from": "api_boot",
+      "to": "safety_gate",
+      "label": "validated request enters the safety validator",
+      "kind": "control"
+    },
+    {
+      "from": "api_boot",
+      "to": "sim_backend",
+      "label": "sim backend connected during lifespan startup",
+      "kind": "control"
+    },
+    {
+      "from": "safety_gate",
+      "to": "sim_backend",
+      "label": "validated move or skill ready for encoding",
+      "kind": "control"
+    },
+    {
+      "from": "sim_backend",
+      "to": "llm_agent",
+      "label": "joint state and command result feed the tool loop",
+      "kind": "async"
+    },
+    {
+      "from": "llm_agent",
+      "to": "motion_lifecycle",
+      "label": "draft, compose and evaluate moves through tools",
+      "kind": "parallel"
+    },
+    {
+      "from": "llm_agent",
+      "to": "trainer_service",
+      "label": "submit run, benchmark and compare over HTTP",
+      "kind": "async"
+    },
+    {
+      "from": "motion_lifecycle",
+      "to": "docs_build",
+      "label": "moveset and manifest inventory rendered as specs",
+      "kind": "parallel"
+    },
+    {
+      "from": "trainer_service",
+      "to": "docs_build",
+      "label": "run reports and gate verdicts feed the ledger views",
+      "kind": "async"
+    }
+  ]
+}
