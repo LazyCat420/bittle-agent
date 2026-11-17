@@ -1,2 +1,0 @@
-Bittle Agent — Technical Design Document
-Safety-gated LLM control plane and RL walking trainer for the Petoi Bittle X: execution graph, state-flow, ticket ledger, and 13 canonical specs.
