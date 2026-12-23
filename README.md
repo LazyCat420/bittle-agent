@@ -17,7 +17,7 @@ hardware.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m pytest tests -q          # 36 tests
+testrun -- .venv/bin/python -m pytest <test file>   # the test files your change touches
 npm run dev                                   # http://localhost:8008
 ```
 
