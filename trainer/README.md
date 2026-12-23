@@ -89,8 +89,8 @@ leaderboard, so a ladder can start from a champion GLM or an earlier campaign tr
 ## Tests
 
 ```bash
-.venv-trainer/bin/python -m pytest trainer/tests -q                 # CPU: config, gates, service, models, env
-TRAINER_GPU_TESTS=1 .venv-trainer/bin/python -m pytest trainer/tests -q -m gpu   # + Warp/JAX parity, export
+testrun -- .venv-trainer/bin/python -m pytest <test file>                 # CPU: the test files your change touches
+testrun -- env TRAINER_GPU_TESTS=1 .venv-trainer/bin/python -m pytest <test file> -m gpu   # + Warp/JAX parity, export
 .venv-trainer/bin/python -m trainer.train.smoke --num-envs 1024 --num-timesteps 3000000   # learning smoke
 ```
 
